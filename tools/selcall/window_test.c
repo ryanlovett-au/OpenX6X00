@@ -13,7 +13,7 @@
 
 uint32_t    lv_tick_mono_now = 1000;
 lv_group_t *keyboard_group;
-ComputedParamInt *cfg_cur_mode;
+ComputedParamInt *cfg_cur_mode = (ComputedParamInt *)1, *cfg_fg_freq = (ComputedParamInt *)2;
 int         buttons_h = BUTTONS_H_MAX;
 
 /* ---- The radio's side ---- */
@@ -69,11 +69,13 @@ void dsp_set_waterfall_enabled(bool on) { (void)on; }
 void dsp_set_spectrum_enabled(bool on) { (void)on; }
 static int32_t mode = radio_mode_usb;
 void cparam_i_set(ComputedParamInt *p, int32_t v) { (void)p; mode = v; }
-int32_t cparam_i_get(const ComputedParamInt *p) { (void)p; return mode; }
+int32_t cparam_i_get(const ComputedParamInt *p) { return p == cfg_cur_mode ? mode : 7045000; }
 void backlight_notice(void) {}
 void dialog_destruct(void) { closed = true; }
 void buttons_load_page(buttons_page_t *p) { (void)p; }
 void buttons_refresh(button_data_t *b) { (void)b; }
+void button_next_page_cb(button_data_t *b) { (void)b; }
+void button_prev_page_cb(button_data_t *b) { (void)b; }
 void buttons_disabled(button_data_t *b, bool v) { b->disabled = v; }
 const char *i18n_tr(const char *s) { return s; }
 void voice_focus_quiet(lv_obj_t *o) { (void)o; }
@@ -182,7 +184,7 @@ static void press(button_data_t *b) {
 static void key(uint32_t k) { lv_event_send(dialog.obj, LV_EVENT_KEY, &k); }
 
 /* A call on the air, as the audio thread has it */
-static void hear(selcall_kind_t kind, const char *to, const char *from) {
+static void hear_text(selcall_kind_t kind, const char *to, const char *from, const char *text) {
     selcall_t    c = {.kind = kind};
     selcall_tx_t t;
     int16_t      buf[1024];
@@ -191,6 +193,7 @@ static void hear(selcall_kind_t kind, const char *to, const char *from) {
 
     strcpy(c.to, to);
     strcpy(c.from, from);
+    strcpy(c.text, text);
     assert(selcall_tx_start(&t, &c, 2));
     while ((n = selcall_tx_fill(buf, 1024, &t))) {
         for (size_t i = 0; i < n / 4; i++) a[i] = buf[4 * i] / 65536.0f;
@@ -200,6 +203,7 @@ static void hear(selcall_kind_t kind, const char *to, const char *from) {
     for (int i = 0; i < 20; i++) dialog.audio_cb(256, a);
     run(60);
 }
+static void hear(selcall_kind_t kind, const char *to, const char *from) { hear_text(kind, to, from, ""); }
 
 int main(int argc, char **argv) {
     static lv_disp_draw_buf_t buf;
@@ -208,6 +212,7 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     dir = argv[1];
     remove(SETUP_PATH);
+    remove(LOG_PATH);
     setenv("TZ", "UTC", 1);
     lv_init();
     keyboard_group = lv_group_create();
@@ -311,6 +316,57 @@ int main(int argc, char **argv) {
     assert(work == IDLE && !strcmp(spoken, "Selcall from 0601"));
     speaks = false;
 
+    /* Telcall, message and hangup, sent and heard */
+    press(&side_btn);
+    press(&telcall_btn);
+    assert(!strcmp(box_title, "Telcall to: ") && type("0601"));
+    assert(box_open && !strcmp(box_title, "Number: ") && !box_text[0]);
+    assert(!type("") && type("0412345678"));
+    settle();
+    assert(other_heard.kind == SELCALL_TELCALL && !strcmp(other_heard.to, "0601") && !strcmp(other_heard.text, "0412345678"));
+    press(&telcall_btn);
+    assert(type("654321") && !strcmp(box_text, "0412345678"));      /* the last number */
+    box_open = false;
+    text_cancel();          /* ESC */
+    run(100);
+    assert(!box_open && work == IDLE && other_heard.to[0] == '0');
+
+    press(&message_btn);
+    assert(!type("654321") && strstr(message, "4 digit") && type("0601"));
+    assert(!strcmp(box_title, "Message: ") && !type("caf\xc3\xa9") && type("At camp #2, 100% OK"));
+    settle();
+    assert(other_heard.kind == SELCALL_MESSAGE && !strcmp(other_heard.text, "At camp #2, 100% OK") && other_heard.check_ok);
+    press(&hangup_btn);
+    assert(!strcmp(hangup_label(), "Hangup") && type("0601"));
+    settle();
+    assert(other_heard.kind == SELCALL_HANGUP);
+    puts("Telcall, message and hangup sent, and read by another station OK");
+
+    sel = 0;
+    int rang = rings;
+    hear_text(SELCALL_TELCALL, "5022", "0601", "0898765432");
+    assert(rows[0].call.kind == SELCALL_TELCALL && strstr(message, "telcall from 0601") && work == IDLE && rings == rang);
+    hear(SELCALL_HANGUP, "5022", "0601");
+    assert(rows[0].call.kind == SELCALL_HANGUP && strstr(message, "0601 hangs up") && work == IDLE);
+    hear_text(SELCALL_MESSAGE, "5022", "0601", "Water at the bore, track is open to the north from today. 73");
+    assert(rows[0].call.kind == SELCALL_MESSAGE && strstr(message, "message from 0601") && work == RINGING);
+    assert(strstr(lv_label_get_text(frame.status), "0601: Water at the bore, track is open to the north from today. 73"));
+    snapshot("5-message");
+    settle();
+    assert(rings == rang + 1);
+    hear_text(SELCALL_MESSAGE, "3602", "3701", "Not for us");
+    assert(rows[0].match == SELCALL_NOT_MINE && work == IDLE);
+
+    FILE *log = fopen(LOG_PATH, "r");
+    char  line[1024];
+    int   lines = 0;
+    assert(log);
+    while (fgets(line, sizeof(line), log))
+        if (!lines++) assert(strstr(line, " 7045000 ") && strstr(line, "0601 to 5022, check right: 120 120 50 120 22 120 100 "));
+    fclose(log);
+    assert(lines == 4);
+    puts("The same heard: shown, a ring for the message only, and the symbols logged OK");
+
     unsigned was = preamble_s;
     press(&preamble_btn);
     assert(was == 6 && preamble_s == 20 && !strcmp(preamble_label(), "Preamble:\n20 s"));
@@ -337,6 +393,7 @@ int main(int argc, char **argv) {
     construct_cb(lv_scr_act());
     assert(mode == radio_mode_lsb_dig);     /* opened on an LSB channel */
     assert(!strcmp(id_4, "5022") && !strcmp(id_6, "502212") && !strcmp(last_to, "1234") && preamble_s == 20);
+    assert(!strcmp(last_phone, "0412345678"));
     key(LV_KEY_ESC);
     assert(closed);
     destruct_cb();

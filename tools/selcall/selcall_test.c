@@ -19,6 +19,15 @@ static const uint8_t un_call[] = {125, 109, 125, 108, 125, 107, 125, 106, 125, 1
 static const uint8_t un_beacon[] = {125, 109, 125, 108, 125, 107, 125, 106, 125, 105, 125, 104,
                                     125, 125, 12,  125, 34,  125, 56,  12,  100, 34,  65,  56,
                                     43,  100, 21,  65,  117, 43,  117, 21,  117, 117};
+/* b) Hangup call and c) Telephone Format, the number 0412345678 */
+static const uint8_t un_hangup[] = {125, 109, 125, 108, 125, 107, 125, 106, 125, 105, 125, 104, 126,
+                                    126, 12,  126, 34,  126, 56,  12,  100, 34,  65,  56,  43,  100,
+                                    21,  65,  104, 43,  105, 21,  117, 104, 117, 105, 117, 117};
+#define PV (10 ^ 4 ^ 12 ^ 34 ^ 56 ^ 78)
+static const uint8_t un_telcall[] = {125, 109, 125, 108, 125, 107, 125, 106, 125, 105, 125, 104, 126, 126, 12, 126,
+                                     34,  126, 56,  12,  100, 34,  65,  56,  43,  100, 21,  65,  102, 43,  10, 21,
+                                     4,   102, 12,  10,  34,  4,   56,  12,  78,  34,  0,   56,  0,   78,  0,  0,
+                                     PV,  0,   117, 0,   117, PV,  117, 117};
 /* Its worked example, an emergency call with a position from 123456, after the phasing */
 static const uint8_t un_example[] = {
     125,  109,  125,  108,  125,  107,  125,  106,  125,  105,  125,  104,  0x78, 0x78, 0x00, 0x78, 0x00, 0x78, 0x00,
@@ -56,6 +65,37 @@ static void published(void) {
     frame(SELCALL_CALL, "123456", "654321", un_call, sizeof(un_call));
     frame(SELCALL_BEACON, "123456", "654321", un_beacon, sizeof(un_beacon));
 
+    selcall_t c6 = make(SELCALL_HANGUP, "123456", "654321");
+    assert(selcall_encode(&c6, s) == sizeof(un_hangup) && !memcmp(s, un_hangup, sizeof(un_hangup)));
+    c6.kind = SELCALL_TELCALL;
+    strcpy(c6.text, "0412345678");
+    assert(selcall_encode(&c6, s) == sizeof(un_telcall) && !memcmp(s, un_telcall, sizeof(un_telcall)));
+
+    /* Codan's message: the places of freeselcall's sel_call_modulate, and KiwiSDR's note of one on the air,
+     * 123 100 102 100, the text, 117, two symbols, 117 117 */
+    selcall_t m = make(SELCALL_MESSAGE, "1234", "5022");
+    strcpy(m.text, "Hi 7");
+    size_t         n      = selcall_encode(&m, s);
+    const uint8_t *w      = s + 12;
+    const uint8_t  head[] = {120, 120, 12, 120, 34, 120, 100, 12, 50, 34, 22, 100, 102, 50, 100, 22};
+    assert(n == 12 + 28 + 2 * 4 && !memcmp(w, head, sizeof(head)) && w[17] == 102 && w[19] == 100);
+    for (int i = 0; i < 4; i++) assert(w[16 + 2 * i] == m.text[i] - 27 && w[21 + 2 * i] == m.text[i] - 27);
+    w += 16 + 2 * 4;
+    assert(w[0] == 117 && w[5] == 117 && w[6] == 117 && w[8] == 117 && w[10] == 117 && w[11] == 117);
+    assert(w[2] == w[7] && w[4] == w[9] && w[2] < 100 && w[4] < 100);
+
+    static const struct {
+        selcall_kind_t kind;
+        const char    *id, *text;
+    } bad[] = {{SELCALL_TELCALL, "1234", ""},       {SELCALL_TELCALL, "1234", "12345678901234567"},
+               {SELCALL_TELCALL, "1234", "+61412"}, {SELCALL_MESSAGE, "1234", ""},
+               {SELCALL_MESSAGE, "123456", "Hi"},   {SELCALL_MESSAGE, "1234", "caf\xc3\xa9"}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+        selcall_t b = make(bad[i].kind, bad[i].id, bad[i].id);
+        strcpy(b.text, bad[i].text);
+        assert(!selcall_encode(&b, s));
+    }
+
     static const char *const wrong[][2] = {{"123", "1234"}, {"1234", "123456"}, {"12a4", "1234"}, {"", "1234"}};
     for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); i++) {
         selcall_t c = make(SELCALL_CALL, wrong[i][0], wrong[i][1]);
@@ -63,7 +103,7 @@ static void published(void) {
     }
     selcall_t other = make(SELCALL_OTHER, "1234", "5678");
     assert(!selcall_encode(&other, s));
-    puts("Published 4 and 6 digit frames OK");
+    puts("Published 4 and 6 digit frames, telcall and hangup too OK");
 }
 
 static void matches(void) {
@@ -96,6 +136,7 @@ typedef struct {
     double off_hz, noise, lead_s;   /* noise: rms, the signal's peak is 0.3 */
     int    fade_from, fade_to;      /* symbols lost */
     int    preamble;                /* bits */
+    double tail_s;                  /* noise after it */
 } air_t;
 
 static selcall_t got;
@@ -115,7 +156,7 @@ static int bit_of(int v, int i) {
 
 static int receive(const uint8_t *symbols, size_t n, air_t a) {
     static selcall_rx_t rx;
-    static float        audio[11025 * 20];
+    static float        audio[11025 * 26];
     size_t              used = 0;
     double              phase = uniform() * 6, t = 0;
 
@@ -130,7 +171,7 @@ static int receive(const uint8_t *symbols, size_t n, air_t a) {
         phase += 2 * M_PI * ((one ? 1870 : 1700) + a.off_hz) / 11025;
         audio[used++] = (float)(gain * sin(phase));
     }
-    for (int i = 0; i < 2000; i++) audio[used++] = 0;
+    for (int i = 0; i < 2000 + a.tail_s * 11025; i++) audio[used++] = 0;
     for (size_t i = 0; i < used; i++) audio[i] += (float)(a.noise * gauss());
     for (size_t i = 0; i < used;) {
         size_t block = 1 + (size_t)(uniform() * 700);
@@ -142,7 +183,7 @@ static int receive(const uint8_t *symbols, size_t n, air_t a) {
 }
 
 static bool same(const selcall_t *a, const selcall_t *b) {
-    return a->kind == b->kind && !strcmp(a->to, b->to) && !strcmp(a->from, b->from);
+    return a->kind == b->kind && !strcmp(a->to, b->to) && !strcmp(a->from, b->from) && !strcmp(a->text, b->text);
 }
 
 /* How many of 100 random calls come through, and in wrong how many with something else in them */
@@ -170,19 +211,25 @@ static int share(air_t a) {
     return right;
 }
 
-static void on_air(void) {
+static void bits(void) {
     for (size_t i = 0; i < sizeof(table) / sizeof(*table); i++)
         for (int b = 0; b < 10; b++) assert(bit_of(table[i].symbol, b) == (table[i].bits[b] == 'Y'));
 
     assert(share((air_t){.preamble = 200}) == 100);
     assert(share((air_t){.preamble = 0}) == 100);
     puts("Clean calls, any clock phase and block size: 100 of 100");
+}
+
+static void tuning(void) {
     for (int off = -80; off <= 80; off += 10) {
         int n = share((air_t){.off_hz = off, .noise = 0.3, .preamble = 200});
         printf("  %+3d Hz off, tones 3 dB under the noise of 5.5 kHz: %d of 100\n", off, n);
         assert(n >= 97);
     }
     assert(!wrong);
+}
+
+static void noise(void) {
     for (int db = 0; db >= -10; db -= 2) {
         /* in 2500 Hz, as the other modes' SNR: the noise here fills 5512 Hz */
         double rms = 0.3 / sqrt(2) / pow(10, db / 20.0) * sqrt(5512.5 / 2500);
@@ -194,16 +241,105 @@ static void on_air(void) {
     for (int i = 0; i < 5; i++) share((air_t){.noise = 0.3 / sqrt(2) * pow(10, 0.35) * sqrt(5512.5 / 2500), .preamble = 50});
     printf("Wrong IDs at -7 dB, where calls are half lost: %d of 500\n", wrong);
     assert(wrong <= 5);
-    wrong = 0;
+}
+
+static void fades(void) {
     /* Any 400 ms hole after the phasing: each character's other copy is outside it */
     for (int from = 12; from <= 26; from++)
         assert(share((air_t){.noise = 0.05, .fade_from = from, .fade_to = from + 4, .preamble = 200}) == 100);
     assert(!wrong);
     puts("A 400 ms fade anywhere in the message: 100 of 100");
+}
+
+static void example(void) {
 
     assert(receive(un_example, sizeof(un_example), (air_t){.preamble = 200}) == 1);
     assert(got.kind == SELCALL_OTHER && !strcmp(got.to, "000000") && !strcmp(got.from, "123456"));
-    puts("The UN's emergency call example: another kind of call, from 123456");
+    assert(got.raw_n == (int)sizeof(un_example) - 12 && !memcmp(got.raw, un_example + 12, (size_t)got.raw_n));
+    puts("The UN's emergency call example: another kind of call, from 123456, all its symbols kept");
+}
+
+/* The kinds that go on after the IDs. Counts those read without a mistake, those with a '?', and in wrong those with
+ * another number or letter that the check did not catch */
+static int lost, unchecked;
+static int long_share(air_t a, int trials) {
+    int right = 0;
+
+    lost = wrong = unchecked = 0;
+    for (int i = 0; i < trials; i++) {
+        uint8_t   s[SELCALL_MAX_SYMBOLS];
+        selcall_t c      = {.kind = (selcall_kind_t[]){SELCALL_TELCALL, SELCALL_MESSAGE, SELCALL_HANGUP}[i % 3]};
+        int       digits = i & 2 && c.kind != SELCALL_MESSAGE ? 6 : 4, len = 0;
+        for (int d = 0; d < digits; d++) {
+            c.to[d]   = (char)('0' + (int)(uniform() * 10));
+            c.from[d] = (char)('0' + (int)(uniform() * 10));
+        }
+        if (c.kind == SELCALL_TELCALL) len = 1 + (int)(uniform() * 16);
+        if (c.kind == SELCALL_MESSAGE) len = 1 + (int)(uniform() * 64);
+        for (int d = 0; d < len; d++)
+            c.text[d] = (char)(c.kind == SELCALL_TELCALL ? '0' + (int)(uniform() * 10) : ' ' + (int)(uniform() * 95));
+        a.lead_s = uniform();
+        size_t n = selcall_encode(&c, s);
+        assert(n);
+        int k = receive(s, n, a);
+        assert(k <= 1);
+        if (!k) continue;
+        if (same(&got, &c)) {
+            right++;
+            unchecked += !got.check_ok;
+            continue;
+        }
+        bool sure = got.kind == c.kind && got.check_ok && strlen(got.text) == strlen(c.text);
+        for (size_t d = 0; sure && c.text[d]; d++) sure = got.text[d] == c.text[d] || got.text[d] == '?';
+        if (got.kind != c.kind || sure) lost++;
+        else if (got.check_ok && c.kind == SELCALL_TELCALL) wrong++;
+        else lost++;
+    }
+    return right;
+}
+
+static void long_clean(void) {
+    assert(long_share((air_t){.preamble = 200}, 150) == 150 && !unchecked);
+    assert(long_share((air_t){.preamble = 200, .off_hz = 60, .noise = 0.1}, 90) == 90 && !unchecked);
+    assert(long_share((air_t){.preamble = 200, .off_hz = -75, .noise = 0.1}, 90) == 90 && !unchecked);
+    puts("Telcalls, messages and hangups, on and off frequency: all, with their checks right");
+    for (int from = 30; from <= 50; from += 4)
+        assert(long_share((air_t){.noise = 0.05, .fade_from = from, .fade_to = from + 4, .preamble = 200,
+                                  .tail_s = 1}, 30) == 30);     /* one that hides the end: over when nothing follows */
+    puts("A 400 ms fade after the IDs: all");
+}
+
+static void long_noise(void) {
+    for (int db = 2; db >= -6; db -= 2) {
+        double rms = 0.3 / sqrt(2) / pow(10, db / 20.0) * sqrt(5512.5 / 2500);
+        int    n   = long_share((air_t){.noise = rms, .preamble = 100, .tail_s = 1}, 90);
+        printf("  SNR %2d dB in 2500 Hz: %d of 90 whole, %d in part, %d numbers wrong with their check right\n", db, n, lost,
+               wrong);
+        if (db >= 0) assert(n >= 85);
+        assert(!wrong);
+    }
+}
+
+static void long_ends(void) {
+    /* A number whose check is 117 itself, where the end seems to come early */
+    selcall_t c = make(SELCALL_TELCALL, "1234", "5022");
+    uint8_t   s[SELCALL_MAX_SYMBOLS];
+    bool      tried = false;
+    for (int v = 0; v < 10000 && !tried; v++) {
+        snprintf(c.text, sizeof(c.text), "%04d", v);
+        size_t n = selcall_encode(&c, s);
+        tried    = s[12 + 2 * (6 + 10)] == 117;
+        if (tried) assert(receive(s, n, (air_t){.preamble = 100}) == 1 && same(&got, &c) && got.check_ok);
+    }
+    assert(tried);
+
+    /* Gone in the middle: what came is handed out soon, and the next call is heard */
+    c = make(SELCALL_MESSAGE, "1234", "5022");
+    strcpy(c.text, "The quick brown fox jumps over the lazy dog");
+    size_t n = selcall_encode(&c, s);
+    assert(n && receive(s, 80, (air_t){.preamble = 100, .noise = 0.1, .tail_s = 3}) == 1);
+    assert(got.kind == SELCALL_MESSAGE && !got.check_ok && !strncmp(got.text, "The quick brown", 15));
+    puts("A check that looks like the end, and a message cut off OK");
 }
 
 /* The transmitter into the receiver, as the radio has them */
@@ -250,10 +386,21 @@ static void nothing_there(void) {
     puts("Half an hour of noise: no call");
 }
 
-int main(void) {
-    published();
-    matches();
-    on_air();
-    loopback();
-    nothing_there();
+/* One part by its name, or all of them: make runs the parts side by side */
+int main(int argc, char **argv) {
+    static const struct {
+        const char *name;
+        void (*run)(void);
+    } parts[] = {{"published", published},   {"matches", matches},       {"bits", bits},
+                 {"tuning", tuning},         {"noise", noise},           {"fades", fades},
+                 {"example", example},       {"loopback", loopback},     {"quiet", nothing_there},
+                 {"long_clean", long_clean}, {"long_noise", long_noise}, {"long_ends", long_ends}};
+    int ran = 0;
+
+    for (size_t i = 0; i < sizeof(parts) / sizeof(*parts); i++) {
+        if (argc > 1 && strcmp(argv[1], parts[i].name)) continue;
+        parts[i].run();
+        ran++;
+    }
+    assert(ran);
 }

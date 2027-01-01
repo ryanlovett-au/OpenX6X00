@@ -23,6 +23,15 @@
 #define COPY 5          /* the second copy comes so many symbols later */
 #define DX(j) (PHASING + 2 * (j))
 
+/* What comes after the IDs: nothing in a call, else */
+#define TELEPHONE 102   /* a count of digits and eight pairs of them, or Codan's ROUTINE and a text */
+#define HANGUP_1 104
+#define HANGUP_2 105
+#define PAIRS (SELCALL_PHONE_MAX / 2)
+#define TEXT_OFFSET 27  /* a message's characters are ASCII less this */
+#define HEAD_MAX 8      /* specifier, two IDs of three, category */
+#define BODY_MAX (HEAD_MAX + 2 + SELCALL_TEXT_MAX + 3)
+
 static int phasing(int p) {
     return p % 2 ? 109 - p / 2 : PHASE_DX;
 }
@@ -48,17 +57,103 @@ static unsigned symbol_bits(unsigned v) {       /* bit 0 is sent first */
     return (v & 127) | (zeros >> 2 & 1) << 7 | (zeros >> 1 & 1) << 8 | (zeros & 1) << 9;
 }
 
+/* The UN sheet has a "vertical parity" and does not say of what. The check of
+ * its worked example takes in the symbol before the data, so this one does */
+static int phone_check(const uint8_t count_and_pairs[1 + PAIRS]) {
+    int v = 0;
+    for (int i = 0; i <= PAIRS; i++) v ^= count_and_pairs[i];
+    return v;
+}
+
+/* The two numbers without which a Codan radio drops a message. They are made of
+ * the IDs and the specifier, not of the text. Worked out by xssfox from a Codan
+ * 9323 and published in freeselcall (MIT licence, CREDITS.md) */
+static uint32_t mix(uint32_t v) {
+    static const uint16_t rounds[16] = {0x7ec1, 0xd36b, 0xf24a, 0x2085, 0xf30b, 0x9a5e, 0x9457, 0x0629,
+                                        0x9a5f, 0xd2f4, 0xa1bc, 0x3048, 0xd7fc, 0x95a6, 0x0ae5, 0x8241};
+    static const uint16_t box[4][16]  = {
+        {0x5228, 0x170c, 0xe935, 0x79a5, 0x9042, 0xbf60, 0x4daf, 0xca2b,
+          0x8314, 0xf905, 0x697a, 0x505e, 0x18a4, 0xcd2f, 0x4ad3, 0x85f2},
+        {0xc120, 0x6b7e, 0x579a, 0x2994, 0x0b06, 0x5ef3, 0xbcd2, 0x48a1,
+          0x5f30, 0xf49a, 0xe595, 0x410a, 0xfc82, 0xa6d7, 0x28af, 0x0c52},
+        {0xe617, 0x34bd, 0x4279, 0x6090, 0x35bf, 0xa5e9, 0x14ca, 0x0583,
+          0xaff9, 0x2b4d, 0xa450, 0x2f18, 0x7acd, 0x5e69, 0x2085, 0x7ec1},
+        {0xd36b, 0xf24a, 0x0629, 0xf30b, 0x9a5e, 0x9457, 0x3048, 0x9a5f,
+          0xd2f4, 0xa1bc, 0x8241, 0xd7fc, 0x95a6, 0x0ae5, 0x170c, 0xbde6},
+    };
+
+    for (int i = 0; i < 16; i++) {
+        v ^= rounds[i];
+        uint32_t key = ((uint32_t)box[0][v >> 4 & 15] + box[1][v & 15]) ^ box[2][v >> 12 & 15];
+        v ^= (key + box[3][v >> 8 & 15]) << 16;
+        v = v << 16 | v >> 16;
+    }
+    v ^= 0xaf34bde6;
+    return v << 16 | v >> 16;
+}
+
+static void message_check(const uint8_t head[6], uint8_t check[2]) {
+    /* head: specifier, called ID, category, own ID */
+    uint32_t v = mix((uint32_t)head[0] | (uint32_t)head[1] << 8 | (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24);
+    int      digits[4];
+
+    v = mix(v ^ (head[4] | (uint32_t)head[5] << 8));
+    /* Its half bytes that are digits, the high one of each byte first; then once more, those over 9 less 10 */
+    for (int i = 0, n = 0; n < 4; i++) {
+        int d = (int)(v >> (i % 8 / 2 * 8 + (i % 2 ? 0 : 4)) & 15) - (i > 7 ? 10 : 0);
+        if (d >= 0 && d < 10) digits[n++] = d;
+    }
+    check[0] = (uint8_t)(digits[0] * 10 + digits[1]);
+    check[1] = (uint8_t)(digits[2] * 10 + digits[3]);
+}
+
+/* What goes after the IDs. How many symbols, -1: text does not fit */
+static int encode_more(const selcall_t *call, const uint8_t *head, int ids, uint8_t *out) {
+    size_t len = strlen(call->text);
+
+    switch (call->kind) {
+        case SELCALL_CALL:
+        case SELCALL_BEACON: return 0;
+        case SELCALL_HANGUP:
+            out[0] = HANGUP_1;
+            out[1] = HANGUP_2;
+            return 2;
+        case SELCALL_TELCALL:
+            if (!len || len > SELCALL_PHONE_MAX || strspn(call->text, "0123456789") != len) return -1;
+            memset(out, 0, 3 + PAIRS);
+            out[0] = TELEPHONE;
+            out[1] = (uint8_t)len;
+            for (size_t i = 0; i < len; i++) out[2 + i / 2] += (uint8_t)((call->text[i] - '0') * (i % 2 ? 1 : 10));
+            out[2 + PAIRS] = (uint8_t)phone_check(out + 1);
+            return 3 + PAIRS;
+        case SELCALL_MESSAGE:
+            if (!len || len > SELCALL_TEXT_MAX || ids != 2) return -1;
+            out[0] = TELEPHONE;
+            out[1] = ROUTINE;
+            for (size_t i = 0; i < len; i++) {
+                if (call->text[i] < ' ' || call->text[i] > '~') return -1;
+                out[2 + i] = (uint8_t)(call->text[i] - TEXT_OFFSET);
+            }
+            out[2 + len] = END;
+            message_check(head, out + 3 + len);
+            return (int)len + 5;
+        default: return -1;
+    }
+}
+
 size_t selcall_encode(const selcall_t *call, uint8_t symbols[SELCALL_MAX_SYMBOLS]) {
     int     digits = selcall_id_digits(call->to), n = digits / 2, chars = 0;
-    uint8_t body[8];
+    uint8_t body[BODY_MAX];
 
     if (!digits || selcall_id_digits(call->from) != digits) return 0;
-    if (call->kind == SELCALL_CALL) body[chars++] = n == 2 ? FMT_CALL_4 : FMT_CALL_6;
-    else if (call->kind == SELCALL_BEACON) body[chars++] = n == 2 ? FMT_BEACON_4 : FMT_BEACON_6;
-    else return 0;
+    if (call->kind == SELCALL_BEACON) body[chars++] = n == 2 ? FMT_BEACON_4 : FMT_BEACON_6;
+    else body[chars++] = n == 2 ? FMT_CALL_4 : FMT_CALL_6;
     for (int i = 0; i < n; i++) body[chars++] = (uint8_t)((call->to[2 * i] - '0') * 10 + call->to[2 * i + 1] - '0');
     body[chars++] = ROUTINE;
     for (int i = 0; i < n; i++) body[chars++] = (uint8_t)((call->from[2 * i] - '0') * 10 + call->from[2 * i + 1] - '0');
+    int more = encode_more(call, body, n, body + chars);
+    if (more < 0) return 0;
+    chars += more;
 
     /* The places no character or copy has: the specifier twice more at the
      * start, the end of the call at its end */
@@ -169,6 +264,7 @@ static bool read_call(const selcall_rx_t *rx, int tuning, int n, selcall_t *call
     }
     if (right < MIN_PHASING || !countdown) return false;
     if (character(rx, tuning, count, n + 1) != ROUTINE) return false;
+    memset(call, 0, sizeof(*call));
 
     switch (character(rx, tuning, count, 0)) {
         case FMT_CALL_4:
@@ -179,7 +275,7 @@ static bool read_call(const selcall_rx_t *rx, int tuning, int n, selcall_t *call
     }
     if (!read_id(rx, tuning, count, 1, n, call->to) || !read_id(rx, tuning, count, n + 2, n, call->from)) return false;
 
-    /* What a telcall, a page and the like carry comes here, where a call ends */
+    /* The first of what a telcall, a message and the like carry is here, where a call ends */
     int end = character(rx, tuning, count, 2 * n + 2);
     if (end < ROUTINE) return false;
     if (end != END) call->kind = SELCALL_OTHER;
@@ -200,6 +296,10 @@ static void oscillators(selcall_rx_t *rx) {
         for (int k = 0; k < 2; k++) rx->tone[t][k].re = 1;
 }
 
+static bool alike(const selcall_t *a, const selcall_t *b) {
+    return a->kind == b->kind && !strcmp(a->to, b->to) && !strcmp(a->from, b->from);
+}
+
 static void vote(selcall_rx_t *rx, const selcall_t *call) {
     int r = 0;
 
@@ -207,12 +307,143 @@ static void vote(selcall_rx_t *rx, const selcall_t *call) {
         memset(rx->read, 0, sizeof(rx->read));
         rx->wait = 2 * SELCALL_RX_CLOCKS;
     }
-    for (; r < SELCALL_RX_READINGS && rx->read[r].votes; r++) {
-        const selcall_t *was = &rx->read[r].call;
-        if (was->kind == call->kind && !strcmp(was->to, call->to) && !strcmp(was->from, call->from)) break;
-    }
+    while (r < SELCALL_RX_READINGS && rx->read[r].votes && !alike(&rx->read[r].call, call)) r++;
     if (r == SELCALL_RX_READINGS) return;
-    if (!rx->read[r].votes++ || call->quality > rx->read[r].call.quality) rx->read[r].call = *call;
+    if (!rx->read[r].votes++ || call->quality > rx->read[r].call.quality) {
+        rx->read[r].call = *call;
+        rx->read[r].age  = 0;
+    }
+}
+
+/* ---- A kind that goes on after the IDs ---- */
+
+#define SYMBOL_STEPS (10 * SELCALL_RX_CLOCKS)
+#define LATE 2          /* clocks tried before and after the best one */
+#define LOST_MAX 8      /* so many symbols in a row that are none: the signal is gone */
+#define BAD 255
+#define WEAK 0.35f
+#define AGREE 5         /* of 15 readings: noise alone looks like a symbol now and then */
+
+/* The symbol that has just ended, as most of the clocks and tunings near have it */
+static float level_of(const float bits[10]) {
+    float sum = 0;
+    for (int i = 0; i < 10; i++) sum += fabsf(bits[i]);
+    return sum / 10;
+}
+
+/* Bit i of the symbol that ended so many steps ago */
+static float bit_at(const selcall_rx_t *rx, int tuning, unsigned steps, int i) {
+    return rx->soft[tuning][(rx->step + SELCALL_RX_STEPS - 1 - (unsigned)(9 - i) * SELCALL_RX_CLOCKS - steps) % SELCALL_RX_STEPS];
+}
+
+static uint8_t symbol_voted(const selcall_rx_t *rx, int tuning) {
+    uint8_t votes[128] = {0};
+    int     best = -1;
+    float   middle[10];
+
+    for (int i = 0; i < 10; i++) middle[i] = bit_at(rx, tuning, LATE, i);
+    if (level_of(middle) < WEAK * rx->level) return BAD;
+
+    for (int t = tuning - 1; t <= tuning + 1; t++) {
+        if (t < 0 || t >= SELCALL_RX_TUNINGS) continue;
+        for (int late = 0; late <= 2 * LATE; late++) {
+            float bits[10];
+            for (int i = 0; i < 10; i++) bits[i] = bit_at(rx, t, (unsigned)late, i);
+            int v = symbol(bits);
+            if (v >= 0 && ++votes[v] > (best < 0 ? 0 : votes[best])) best = v;
+        }
+    }
+    return best < 0 || votes[best] < AGREE ? BAD : (uint8_t)best;
+}
+
+/* Character j of the whole call from raw, which starts at the first specifier */
+static uint8_t raw_char(const selcall_t *call, int j) {
+    int dx = 2 * j, copy = dx + COPY;
+    uint8_t a = dx < call->raw_n ? call->raw[dx] : BAD, b = copy < call->raw_n ? call->raw[copy] : BAD;
+    return a == b || b == BAD ? a : a == BAD ? b : BAD;     /* rather lost than wrong */
+}
+
+static void put_digit(char *text, int i, int pair) {
+    text[i] = pair > 99 ? '?' : (char)('0' + (i % 2 ? pair % 10 : pair / 10));
+}
+
+static void read_more(selcall_t *call, int chars) {
+    uint8_t first = raw_char(call, chars), second = raw_char(call, chars + 1);
+
+    if (first == HANGUP_1 && second == HANGUP_2) {
+        call->kind     = SELCALL_HANGUP;
+        call->check_ok = true;
+    } else if (first == TELEPHONE && second >= 1 && second <= SELCALL_PHONE_MAX) {
+        uint8_t data[1 + PAIRS];
+        for (int i = 0; i <= PAIRS; i++) data[i] = raw_char(call, chars + 1 + i);
+        for (int i = 0; i < second; i++) put_digit(call->text, i, data[1 + i / 2]);
+        call->kind     = SELCALL_TELCALL;
+        call->check_ok = phone_check(data) == raw_char(call, chars + 2 + PAIRS);
+    } else if (first == TELEPHONE && second == ROUTINE) {
+        uint8_t head[6], check[2];
+        int     n = 0;
+        for (; n < SELCALL_TEXT_MAX; n++) {
+            int v = raw_char(call, chars + 2 + n);
+            if (v == END || 2 * (chars + 2 + n) >= call->raw_n) break;
+            v += TEXT_OFFSET;
+            call->text[n] = v >= ' ' && v <= '~' ? (char)v : '?';
+        }
+        call->kind = SELCALL_MESSAGE;
+        if (chars != (int)sizeof(head)) return;
+        for (int i = 0; i < (int)sizeof(head); i++) head[i] = raw_char(call, i);
+        message_check(head, check);
+        call->check_ok = raw_char(call, chars + 3 + n) == check[0] && raw_char(call, chars + 4 + n) == check[1];
+    }
+}
+
+static void follow(selcall_rx_t *rx, selcall_heard_fn heard, void *ctx) {
+    selcall_t *c = &rx->more;
+
+    if (--rx->due > 0) return;
+    rx->due = SYMBOL_STEPS;
+    uint8_t v = symbol_voted(rx, c->off_hz / TUNING_HZ + SELCALL_RX_TUNINGS / 2);
+    c->raw[c->raw_n++] = v;
+    rx->lost = v == BAD ? rx->lost + 1 : 0;
+
+    /* The end: 117 in three places for a first copy and in the last for a second. The phone number's check can be 117 as
+     * well, and then the end seems to be there a character early: one more has to come. */
+    int  n = c->raw_n;
+    bool end = n >= 6 && (c->raw[n - 1] == END) + (c->raw[n - 2] == END) + (c->raw[n - 4] == END) + (c->raw[n - 6] == END) >= 3 &&
+               c->raw[n - 1] == END && c->raw[n - 2] == END;
+    if (end && raw_char(c, rx->chars) == TELEPHONE && raw_char(c, rx->chars + 1) <= SELCALL_PHONE_MAX &&
+        n < 2 * (rx->chars + 3 + PAIRS) + COPY + 1) end = false;
+    if (!end && rx->lost < LOST_MAX && n < SELCALL_MAX_SYMBOLS - PHASING) return;
+    if (!end) c->raw_n -= rx->lost;
+    rx->following = false;
+    read_more(c, rx->chars);
+    heard(c, ctx);
+}
+
+/* From the specifier on, the symbols so far are in soft: the reading that won ended age steps ago */
+static void follow_start(selcall_rx_t *rx, const selcall_t *call, int age) {
+    int tuning = call->off_hz / TUNING_HZ + SELCALL_RX_TUNINGS / 2;
+    int ids    = selcall_id_digits(call->to) / 2;
+    int count  = DX(2 * ids + 2) + COPY + 1;
+
+    rx->more       = *call;
+    rx->more.raw_n = 0;
+    rx->level      = 0;
+    for (int twice = 0; twice < 2; twice++) {   /* the level first */
+        for (int p = PHASING; p < count; p++) {
+            float bits[10];
+            for (int i = 0; i < 10; i++) bits[i] = bit_at(rx, tuning, (unsigned)((count - 1 - p) * SYMBOL_STEPS + age), i);
+            if (!twice) {
+                rx->level += level_of(bits) / (float)(count - PHASING);
+                continue;
+            }
+            int v = level_of(bits) < WEAK * rx->level ? -1 : symbol(bits);
+            rx->more.raw[rx->more.raw_n++] = v < 0 ? BAD : (uint8_t)v;
+        }
+    }
+    rx->chars     = 2 * ids + 2;
+    rx->lost      = 0;
+    rx->due       = SYMBOL_STEPS - age + LATE;
+    rx->following = true;
 }
 
 /* Three readings alike and at least half of them all. At an SNR of -7 dB a
@@ -224,7 +455,9 @@ static void count_votes(selcall_rx_t *rx, selcall_heard_fn heard, void *ctx) {
         all += rx->read[r].votes;
         if (rx->read[r].votes > rx->read[best].votes) best = r;
     }
-    if (rx->read[best].votes >= 3 && 2 * rx->read[best].votes >= all) heard(&rx->read[best].call, ctx);
+    if (rx->read[best].votes < 3 || 2 * rx->read[best].votes < all) return;
+    if (rx->read[best].call.kind == SELCALL_OTHER) follow_start(rx, &rx->read[best].call, rx->read[best].age);
+    else heard(&rx->read[best].call, ctx);
 }
 
 /* One step: an eighth of a bit has come in */
@@ -256,6 +489,11 @@ static void step(selcall_rx_t *rx, selcall_heard_fn heard, void *ctx) {
     rx->step++;
     if (rx->step == 2 * SELCALL_RX_STEPS) rx->step = SELCALL_RX_STEPS;
 
+    if (rx->following) {
+        follow(rx, heard, ctx);
+        return;
+    }
+    for (int r = 0; r < SELCALL_RX_READINGS && rx->wait; r++) rx->read[r].age++;
     for (int t = 0; t < SELCALL_RX_TUNINGS; t++) {
         for (int n = 2; n <= 3; n++) {
             selcall_t call;

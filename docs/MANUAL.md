@@ -5838,9 +5838,9 @@ Split and XIT have to be off. The digital power cap holds for your voice in a li
 ### Selcall
 
 HF selcall (CCIR 493-4) rings one station by its number, as Codan, Barrett and
-other HF land mobile radios do. It sends and receives calls and beacon calls
-with 4 and 6 digit IDs. It has been tried on a PC only, not on the air yet, so
-reports are welcome.
+other HF land mobile radios do. It sends and receives calls, beacon calls,
+telcalls and hangups with 4 and 6 digit IDs, and messages with 4 digit ones. It
+has been tried on a PC only, not on the air yet, so reports are welcome.
 
 Open **APP > Modes > Selcall** and tune to the channel. Set **Sideband** to the
 one the channel uses, as both stations need the same: most networks are in USB,
@@ -5853,20 +5853,33 @@ there has to pass 1600 to 2000 Hz.
 - **Call** asks for a number and rings that station.
 - **Beacon** asks for a number too. That station's radio answers with tones if
   it hears you (a channel test). Listen for them after the transmission.
-- While the radio sends or rings, **Call** is **Stop** and ends it.
+- **Telcall** asks for the ID of a station with a telephone line, then for the
+  number to dial, 1 to 16 digits. **Hangup** (page 2) ends that telephone call.
+- **Message** asks for a 4 digit ID, then for a text of up to 64 plain
+  characters, in the format of Codan's messages (Pagecall).
+- While the radio sends or rings, **Call** and **Hangup** are **Stop** and end it.
 - **Preamble** is how long the tones go on before the call: 2 s for a station
   that stays on the channel, 6 or 20 s for one that scans several.
 
 The list has every call heard, also those for others, and the ones you sent.
-Turn the MFK to choose one and press it to call that station. **Other** is a
-kind of call this app does not read yet, such as a telcall or a message.
+Turn the MFK to choose one and press it to call that station. The line below
+shows the whole message or number of the one chosen, a `?` for each character
+that was lost. **Other** is a kind of call this app does not read, such as a
+position.
 
-A call to your ID rings and shows who calls. So does a call to your group: your
+**Telcalls and hangups with 4 digit IDs are not confirmed.** No published source
+has their format: the app sends the United Nations' 6 digit one with shorter IDs.
+If a Codan or Barrett does not take them, or sends one that shows as **Other**,
+please report it with the file `/mnt/selcall_log.txt`. It has the symbols of
+everything heard but calls and beacon calls, with the IDs, numbers and messages
+in them, also of other stations.
+
+A call or a message to your ID rings and shows who calls. So does a call to your group: your
 ID with its last one, two or three digits 0 (1230, 1200 and 1000 for 1234). The
 PTT ends the ring. With the voice on, the caller is spoken instead.
 
 The radio never answers by itself: a beacon call for you is shown, but no tones
-go back. It hears calls only while this window is open.
+go back, and a station that sent you a message is not told that it arrived. It hears calls only while this window is open.
 
 6 digit calls follow the United Nations' open format. Codan also has one of its
 own, which this app does not use. The settings are kept in `/mnt/selcall.conf`.

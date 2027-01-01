@@ -7,8 +7,13 @@ TOP := ../..
 CFLAGS ?= -O2 -g
 DEPS ?= $(TOP)/build-host/deps/include
 
+PARTS := published matches bits tuning noise fades example loopback quiet long_clean long_noise long_ends
+
 test: build/selcall_test
-	./$<
+	@$(MAKE) --no-print-directory -j4 $(PARTS:%=part-%)
+
+$(PARTS:%=part-%): part-%: build/selcall_test
+	@./$< $*
 
 build/selcall_test: selcall_test.c $(SRC)/selcall.c $(SRC)/selcall.h
 	mkdir -p build
@@ -36,4 +41,4 @@ build/lvgl/%.o: $(TOP)/lvgl/src/%.c
 clean:
 	rm -rf build
 
-.PHONY: test window clean
+.PHONY: test window clean $(PARTS:%=part-%)

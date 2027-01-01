@@ -150,6 +150,11 @@ documentation was read, none of its source. The protocol is that of the SvxRefle
 [SvxLink](https://www.svxlink.org) by Tobias Blomberg SM0SVX, written down from what SvxLink 24.02 and 26.05.2 nodes and
 reflectors send each other and from [SVXConnect-CLI](https://github.com/Guru-RF/SVXConnect-CLI) (MIT).
 
+[Selcall](docs/MANUAL.md#selcall)'s calls are written from the diagrams on [HFLink](http://hflink.com/selcall/), its
+4 digit selcall and the United Nations' open 6 digit one. Codan's message format, and the two check numbers a Codan radio
+wants with it, were worked out by xssfox and published in [freeselcall](https://github.com/xssfox/freeselcall) (MIT): the
+check (`mix` and `message_check` in `src/selcall.c`) is ported to C from its `pagecall_magic.py`.
+
 The neural [CW decoder](docs/MANUAL.md#cw-decoder), the main screen's and the [CW Console](docs/MANUAL.md#cw-console)'s,
 is [DeepCW](https://github.com/e04/deepcw-engine) by e04
 (MIT, Copyright (c) 2026 e04): its narrow model's weights (`model_narrow.onnx` of deepcw-engine a0ec8524, the same file

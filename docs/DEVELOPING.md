@@ -122,7 +122,8 @@ docs/                    MANUAL.md, THEMES.md, MENUS.md, UPSTREAM_README.md, aud
   the paths in its Makefile for a host build of the card's synthesizer.
 
 - Run `make -C tools/selcall test` for [Selcall](MANUAL.md#selcall)'s calls,
-  sent and received in noise, off frequency and through fades.
+  telcalls and messages, sent and received in noise, off frequency and through
+  fades.
   `make -C tools/selcall window` runs its window on LVGL after the PC build.
 
 - Run `make -C tools/sstv test` with libpng to check the duration and tones

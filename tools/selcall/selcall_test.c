@@ -54,6 +54,16 @@ static void frame(selcall_kind_t kind, const char *to, const char *from, const u
     assert(selcall_encode(&c, got) == n && !memcmp(got, want, n));
 }
 
+/* A telcall and its hangup as a radio sent them on the air, from the sound of the HF Radio Austravel Safety Net's video
+ * "How to make a HF Radio phone call" (youtube.com/watch?v=P3v0qkcoUes, at 88.8 and 146.5 s), with other IDs and
+ * another number here: 1234 has 5678 dial 0412345678 */
+static const uint8_t air_telcall[] = {125, 109, 125, 108, 125, 107, 125, 106, 125, 105, 125, 104, 120, 120, 56,
+                                      120, 78,  120, 100, 56,  12,  78,  34,  100, 100, 12,  10,  34,  4,   100,
+                                      12,  10,  34,  4,   56,  12,  78,  34,  117, 56,  117, 78,  117, 117};
+static const uint8_t air_hangup[] = {125, 109, 125, 108, 125, 107, 125, 106, 125, 105, 125, 104,
+                                     120, 120, 56,  120, 78,  120, 100, 56,  12,  78,  34,  100,
+                                     104, 12,  105, 34,  117, 104, 117, 105, 117, 117};
+
 static void published(void) {
     uint8_t beacon[sizeof(hflink_4)], s[SELCALL_MAX_SYMBOLS];
 
@@ -64,6 +74,13 @@ static void published(void) {
     frame(SELCALL_BEACON, "5678", "1234", beacon, sizeof(beacon));
     frame(SELCALL_CALL, "123456", "654321", un_call, sizeof(un_call));
     frame(SELCALL_BEACON, "123456", "654321", un_beacon, sizeof(un_beacon));
+
+    frame(SELCALL_HANGUP, "5678", "1234", air_hangup, sizeof(air_hangup));
+    selcall_t t = make(SELCALL_TELCALL, "5678", "1234");
+    strcpy(t.text, "0412345678");
+    assert(selcall_encode(&t, s) == sizeof(air_telcall) && !memcmp(s, air_telcall, sizeof(air_telcall)));
+    strcpy(t.text, "13111");    /* an odd count */
+    assert(selcall_encode(&t, s) == 12 + 2 * (8 + 3) + 6 && s[26] == 5 && s[28] == 13 && s[30] == 11 && s[32] == 10);
 
     selcall_t c6 = make(SELCALL_HANGUP, "123456", "654321");
     assert(selcall_encode(&c6, s) == sizeof(un_hangup) && !memcmp(s, un_hangup, sizeof(un_hangup)));
@@ -259,6 +276,37 @@ static void example(void) {
     puts("The UN's emergency call example: another kind of call, from 123456, all its symbols kept");
 }
 
+/* What no source tells of is kept too, to learn from: another specifier, another category, a number with nothing before
+ * it. Made from a call's characters, each sent twice */
+static void unknown(void) {
+    static const struct {
+        const char *what, *to, *from;
+        int         n;
+        uint8_t     chars[16];
+    } odd[] = {
+        {"specifier", "3399", "8899", 12, {114, 33, 99, 100, 88, 99, 102, 4, 12, 34, 56, 78}},
+        {"category", "3399", "8899", 11, {120, 33, 99, 106, 88, 99, 4, 12, 34, 56, 78}},
+        {"number at once", "3399", "8899", 11, {120, 33, 99, 100, 88, 99, 4, 12, 34, 56, 78}},
+        {"length of a telcall", "3399", "8899", 12, {120, 33, 99, 100, 88, 99, 102, 4, 12, 34, 56, 78}},
+        {"6 digits", "330099", "880099", 13, {116, 33, 0, 99, 100, 88, 0, 99, 4, 12, 34, 56, 78}},
+    };
+
+    for (size_t i = 0; i < sizeof(odd) / sizeof(*odd); i++) {
+        uint8_t s[SELCALL_MAX_SYMBOLS];
+        int     n = 12 + 2 * odd[i].n + 6;
+        for (int p = 0; p < 12; p++) s[p] = p % 2 ? (uint8_t)(109 - p / 2) : 125;
+        for (int p = 12; p < n; p++) s[p] = 117;
+        s[13] = s[15] = odd[i].chars[0];
+        for (int j = 0; j < odd[i].n; j++) s[12 + 2 * j] = s[17 + 2 * j] = odd[i].chars[j];
+        for (int trial = 0; trial < 20; trial++) {
+            assert(receive(s, (size_t)n, (air_t){.preamble = 200, .lead_s = uniform(), .noise = trial ? 0.2 : 0}) == 1);
+            assert(got.kind == (i == 3 ? SELCALL_TELCALL : SELCALL_OTHER) && !got.check_ok && !strcmp(got.to, odd[i].to) && !strcmp(got.from, odd[i].from));
+            assert(got.raw_n == n - 12 && !memcmp(got.raw, s + 12, (size_t)got.raw_n));
+        }
+        printf("Unknown %s: kept whole\n", odd[i].what);
+    }
+}
+
 /* The kinds that go on after the IDs. Counts those read without a mistake, those with a '?', and in wrong those with
  * another number or letter that the check did not catch */
 static int lost, unchecked;
@@ -322,13 +370,13 @@ static void long_noise(void) {
 
 static void long_ends(void) {
     /* A number whose check is 117 itself, where the end seems to come early */
-    selcall_t c = make(SELCALL_TELCALL, "1234", "5022");
+    selcall_t c = make(SELCALL_TELCALL, "123456", "502212");
     uint8_t   s[SELCALL_MAX_SYMBOLS];
     bool      tried = false;
     for (int v = 0; v < 10000 && !tried; v++) {
         snprintf(c.text, sizeof(c.text), "%04d", v);
         size_t n = selcall_encode(&c, s);
-        tried    = s[12 + 2 * (6 + 10)] == 117;
+        tried    = s[12 + 2 * (8 + 10)] == 117;
         if (tried) assert(receive(s, n, (air_t){.preamble = 100}) == 1 && same(&got, &c) && got.check_ok);
     }
     assert(tried);
@@ -394,7 +442,8 @@ int main(int argc, char **argv) {
     } parts[] = {{"published", published},   {"matches", matches},       {"bits", bits},
                  {"tuning", tuning},         {"noise", noise},           {"fades", fades},
                  {"example", example},       {"loopback", loopback},     {"quiet", nothing_there},
-                 {"long_clean", long_clean}, {"long_noise", long_noise}, {"long_ends", long_ends}};
+                 {"long_clean", long_clean}, {"long_noise", long_noise}, {"long_ends", long_ends},
+                 {"unknown", unknown}};
     int ran = 0;
 
     for (size_t i = 0; i < sizeof(parts) / sizeof(*parts); i++) {

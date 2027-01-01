@@ -5839,13 +5839,21 @@ Split and XIT have to be off. The digital power cap holds for your voice in a li
 
 HF selcall (CCIR 493-4) rings one station by its number, as Codan, Barrett and
 other HF land mobile radios do. It sends and receives calls, beacon calls,
-telcalls and hangups with 4 and 6 digit IDs, and messages with 4 digit ones. It
-has been tried on a PC only, not on the air yet, so reports are welcome.
+telcalls and hangups with 4 and 6 digit IDs, and messages with 4 digit ones. A
+Barrett has answered its calls and beacon calls on the air. The rest has been tried
+on a PC only, so reports are welcome.
 
-Open **APP > Modes > Selcall** and tune to the channel. Set **Sideband** to the
-one the channel uses, as both stations need the same: most networks are in USB,
-amateurs on 40 m mostly in LSB. The app uses USB-D or LSB-D. Your receive filter
-there has to pass 1600 to 2000 Hz.
+Open **APP > Modes > Selcall** on the channel, or tune to it in the window: the
+knob, the BAND keys, A/B, the SSB key and the ATU key (held, it tunes) work as on
+the main screen. It is the same VFO: closing the window leaves the radio where it is.
+
+A selcall sets up a voice call, so the radio is in USB or LSB there, and once the
+call has gone out you talk with the PTT, in the window or after closing it. Only
+the tones go out as data, in USB-D or LSB-D at no more than the digital power
+limit, and the dial is held meanwhile. Opened in another mode, the window changes
+it to USB or LSB and leaves it so. Set **Sideband** to the one the channel uses, as
+both stations need the same: most networks are in USB, amateurs on 40 m mostly in
+LSB. Your receive filter has to pass 1600 to 2000 Hz.
 
 - **My ID** takes your own number, 4 or 6 digits. Type one of each to have
   both: a 4 digit station is called from your 4 digit ID, a 6 digit station
@@ -5855,6 +5863,9 @@ there has to pass 1600 to 2000 Hz.
   it hears you (a channel test). Listen for them after the transmission.
 - **Telcall** asks for the ID of a station with a telephone line, then for the
   number to dial, 1 to 16 digits. **Hangup** (page 2) ends that telephone call.
+  A Barrett 2060 telephone interconnect dials its stored numbers on a plain
+  **Call** too: to its own two digits and the number's two, 4501 for number 1 of
+  the one with ID 45. 4599 is a test that it answers with tones.
 - **Message** asks for a 4 digit ID, then for a text of up to 64 plain
   characters, in the format of Codan's messages (Pagecall).
 - While the radio sends or rings, **Call** and **Hangup** are **Stop** and end it.
@@ -5867,9 +5878,9 @@ shows the whole message or number of the one chosen, a `?` for each character
 that was lost. **Other** is a kind of call this app does not read, such as a
 position.
 
-**Telcalls and hangups with 4 digit IDs are not confirmed.** No published source
-has their format: the app sends the United Nations' 6 digit one with shorter IDs.
-If a Codan or Barrett does not take them, or sends one that shows as **Other**,
+The telcall and hangup with 4 digit IDs are as a radio on the Austravel Safety Net
+sends them, read from a recording. Not yet tried is a number with an odd count of
+digits. If a station does not answer one, or something heard shows as **Other**,
 please report it with the file `/mnt/selcall_log.txt`. It has the symbols of
 everything heard but calls and beacon calls, with the IDs, numbers and messages
 in them, also of other stations.

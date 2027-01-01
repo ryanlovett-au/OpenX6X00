@@ -7,7 +7,7 @@ TOP := ../..
 CFLAGS ?= -O2 -g
 DEPS ?= $(TOP)/build-host/deps/include
 
-PARTS := published matches bits tuning noise fades example loopback quiet long_clean long_noise long_ends
+PARTS := published matches bits tuning noise fades example loopback quiet long_clean long_noise long_ends unknown
 
 test: build/selcall_test
 	@$(MAKE) --no-print-directory -j4 $(PARTS:%=part-%)

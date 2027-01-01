@@ -86,9 +86,19 @@ static const char *my_id(const char *to) {
 }
 
 /* The tones are the same in both, the other way up on the air: both stations need the same one */
-static bool lsb(void) {
+static bool lsb(void) { return cparam_i_get(cfg_cur_mode) == radio_mode_lsb; }
+
+/* A selcall sets up a voice call: the radio is on the main screen's frequency, in LSB or USB with the mic on the PTT,
+ * and stays so on close. Only the tones go out as data (tx_player.c takes LSB-D or USB-D for them). Another mode, as
+ * it opens or from a key, a band or a memory: back to SSB, there are no selcalls in it */
+static void voice_mode(void) {
     int32_t mode = cparam_i_get(cfg_cur_mode);
-    return mode == radio_mode_lsb || mode == radio_mode_lsb_dig;
+    bool    low;
+
+    if (mode == radio_mode_lsb || mode == radio_mode_usb) return;
+    if (mode == radio_mode_lsb_dig || mode == radio_mode_usb_dig) low = mode == radio_mode_lsb_dig;
+    else low = cfg_default_mode(cparam_i_get(cfg_fg_freq)) == radio_mode_lsb;
+    cparam_i_set(cfg_cur_mode, low ? radio_mode_lsb : radio_mode_usb);
 }
 
 /* ---- The calls sent and heard, the newest first ---- */
@@ -309,10 +319,19 @@ static void status(void) {
     buttons_state();
 }
 
+/* The dial held and the digital apps' power limit, for the call only: the voice after it has neither */
+static void tx_hold(bool on) {
+    main_screen_lock_freq(on);
+    main_screen_lock_mode(on);
+    main_screen_lock_ab(on);
+    main_screen_lock_band(on);
+    radio_set_digi_cap(on);
+}
+
 static void work_end(void) {
     pthread_join(worker, NULL);
     if (work == SENDING) {
-        main_screen_lock_freq(false);
+        tx_hold(false);
         app_frame_bar(&frame, -1, 0);
     }
     work = IDLE;
@@ -353,9 +372,10 @@ static void call_send(selcall_kind_t kind, const char *to, const char *text) {
         if (kind == SELCALL_TELCALL) strcpy(last_phone, text);
         setup_save();
     }
-    main_screen_lock_freq(true);
+    voice_mode();
+    tx_hold(true);
     if (!work_start(send_thread, &tx, SENDING)) {
-        main_screen_lock_freq(false);
+        tx_hold(false);
         msg_update_text_fmt("Cannot start TX");
         return;
     }
@@ -363,8 +383,8 @@ static void call_send(selcall_kind_t kind, const char *to, const char *text) {
     status();
 }
 
-/* The symbols of what is more than a call, as they came: the 4 digit telcall is published nowhere, a real one in here
- * shows what it is like */
+/* The symbols of what is more than a call, as they came: most kinds are published nowhere, a real one in here shows
+ * what it is like */
 static void raw_log(const selcall_t *call) {
     time_t    now = time(NULL);
     struct tm tm;
@@ -562,7 +582,7 @@ static const char *side_label(void) {
 
 static void side_press(button_data_t *b) {
     if (work == SENDING) return;
-    cparam_i_set(cfg_cur_mode, lsb() ? radio_mode_usb_dig : radio_mode_lsb_dig);
+    cparam_i_set(cfg_cur_mode, lsb() ? radio_mode_usb : radio_mode_lsb);
     if (work == IDLE) listen_again();
     buttons_refresh(b);
 }
@@ -615,11 +635,18 @@ static void buttons_state(void) {
 
 /* ---- The window ---- */
 
+static bool side_shown;     /* LSB on the button: the SSB key and the band keys change it too */
+
 static void refresh(lv_timer_t *t) {
     selcall_t calls[sizeof(waiting) / sizeof(*waiting)];
     int       n;
 
     (void)t;
+    if (work != SENDING) voice_mode();
+    if (side_shown != lsb()) {
+        side_shown = !side_shown;
+        buttons_refresh(&side_btn);
+    }
     if (editing && !textarea_window_is_open()) {
         editing = false;
         focus();
@@ -713,10 +740,8 @@ static void table_create(void) {
 }
 
 static void construct_cb(lv_obj_t *parent) {
-    cparam_i_set(cfg_cur_mode, lsb() ? radio_mode_lsb_dig : radio_mode_usb_dig);
-    main_screen_lock_mode(true);
-    main_screen_lock_ab(true);
-    main_screen_lock_band(true);
+    voice_mode();
+    side_shown = lsb();
     dsp_set_waterfall_enabled(false);
     dsp_set_spectrum_enabled(false);
     setup_read();
@@ -747,19 +772,15 @@ static void destruct_cb(void) {
     lv_timer_del(timer);
     if (editing) textarea_window_close();
     editing = false;
-    work_abort();       /* off the air before the frequency goes back */
+    work_abort();
     listen_stop();
 
     dsp_set_waterfall_enabled(true);
     dsp_set_spectrum_enabled(true);
-    main_screen_lock_mode(false);
-    main_screen_lock_ab(false);
-    main_screen_lock_band(false);
 }
 
 static dialog_t dialog = {
     .construct_cb = construct_cb,
     .destruct_cb = destruct_cb,
     .audio_cb = audio_cb,
-    .restore_radio = true,
 };

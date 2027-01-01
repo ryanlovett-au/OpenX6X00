@@ -62,14 +62,19 @@ void audio_play_wait(void) {}
 void audio_play_flush(void) {}
 int audio_play(int16_t *b, size_t n) { (void)b; (void)n; ring_blocks++; usleep(4000); return 0; }
 void main_screen_lock_freq(bool on) { locked = on; }
-void main_screen_lock_mode(bool on) { (void)on; }
-void main_screen_lock_ab(bool on) { (void)on; }
-void main_screen_lock_band(bool on) { (void)on; }
+static bool mode_held, ab_held, band_held;
+void main_screen_lock_mode(bool on) { mode_held = on; }
+void main_screen_lock_ab(bool on) { ab_held = on; }
+void main_screen_lock_band(bool on) { band_held = on; }
 void dsp_set_waterfall_enabled(bool on) { (void)on; }
 void dsp_set_spectrum_enabled(bool on) { (void)on; }
 static int32_t mode = radio_mode_usb;
-void cparam_i_set(ComputedParamInt *p, int32_t v) { (void)p; mode = v; }
-int32_t cparam_i_get(const ComputedParamInt *p) { return p == cfg_cur_mode ? mode : 7045000; }
+void cparam_i_set(ComputedParamInt *p, int32_t v) { assert(p == cfg_cur_mode); mode = v; }   /* never the dial */
+static bool digi_cap;
+void radio_set_digi_cap(bool on) { digi_cap = on; }
+static int32_t freq = 7045000;
+int32_t cparam_i_get(const ComputedParamInt *p) { return p == cfg_cur_mode ? mode : freq; }
+int32_t cfg_default_mode(int32_t hz) { return hz < 10000000 ? radio_mode_lsb : radio_mode_usb; }
 void backlight_notice(void) {}
 void dialog_destruct(void) { closed = true; }
 void buttons_load_page(buttons_page_t *p) { (void)p; }
@@ -164,9 +169,14 @@ static void run(int ms) {
         usleep(500);
     }
 }
+/* As on the main screen: the operator's own dial, mode and power */
+static bool voice(void) {
+    return !locked && !mode_held && !ab_held && !band_held && !digi_cap &&
+           (mode == radio_mode_usb || mode == radio_mode_lsb);
+}
 static void settle(void) {
     for (int i = 0; i < 2000 && work != IDLE; i++) run(50);
-    assert(work == IDLE && !locked);
+    assert(work == IDLE && voice());
     run(100);
 }
 static bool type(const char *id) {
@@ -230,7 +240,7 @@ int main(int argc, char **argv) {
     construct_cb(lv_scr_act());
     run(100);
     snapshot("1-first");
-    assert(mode == radio_mode_usb_dig && !strcmp(call_label(), "Call"));
+    assert(mode == radio_mode_usb && voice() && !strcmp(call_label(), "Call"));
     press(&call_btn);
     assert(!box_open && strstr(message, "My ID"));
     press(&id_btn);
@@ -260,6 +270,7 @@ int main(int argc, char **argv) {
     assert(type("1234"));
     run(3000);
     assert(work == SENDING && !strcmp(call_label(), "Stop") && beacon_btn.disabled && side_btn.disabled);
+    assert(locked && mode_held && ab_held && band_held && digi_cap);    /* data while the tones go out */
     hear(SELCALL_CALL, "5022", "7777");     /* our own transmission is not listened to */
     snapshot("2-sending");
     press(&call_btn);
@@ -299,16 +310,16 @@ int main(int argc, char **argv) {
     puts("Group call, and calling back while it rings OK");
 
     press(&side_btn);
-    assert(mode == radio_mode_lsb_dig && !strcmp(side_label(), "Sideband:\nLSB"));
+    assert(mode == radio_mode_lsb && !strcmp(side_label(), "Sideband:\nLSB"));
     hear(SELCALL_CALL, "5022", "7045");
     assert(rows_n == 10 && work == RINGING);
     press(&call_btn);       /* Stop: the ring */
     settle();
     press(&side_btn);
-    assert(mode == radio_mode_usb_dig);
+    assert(mode == radio_mode_usb);
     mode = radio_mode_cw;
     press(&side_btn);
-    assert(mode == radio_mode_lsb_dig);
+    assert(mode == radio_mode_lsb);
     puts("LSB and USB, Stop for the ring OK");
 
     speaks = true;
@@ -386,16 +397,33 @@ int main(int argc, char **argv) {
     run(100);
     assert(work == SENDING);
     destruct_cb();          /* closed while sending */
-    assert(work == IDLE && !keyed && !locked);
+    assert(work == IDLE && !keyed && voice());
     lv_obj_del(dialog.obj);
     atomic_store(&hold_tx, false);
     mode = radio_mode_lsb;
     construct_cb(lv_scr_act());
-    assert(mode == radio_mode_lsb_dig);     /* opened on an LSB channel */
+    assert(mode == radio_mode_lsb);     /* opened on an LSB channel */
     assert(!strcmp(id_4, "5022") && !strcmp(id_6, "502212") && !strcmp(last_to, "1234") && preamble_s == 20);
     assert(!strcmp(last_phone, "0412345678"));
+    /* The band, SSB and mode keys change the radio under the window */
+    freq = 14200000;
+    mode = radio_mode_usb;
+    run(100);
+    assert(!side_shown && mode == radio_mode_usb && !strcmp(side_label(), "Sideband:\nUSB"));
+    mode = radio_mode_lsb_dig;
+    run(100);
+    assert(side_shown && mode == radio_mode_lsb);
+    mode = radio_mode_cw;       /* a band's CW: its own sideband */
+    run(100);
+    assert(!side_shown && mode == radio_mode_usb);
+    freq = 7045000;
+    mode = radio_mode_am;
+    run(100);
+    assert(side_shown && mode == radio_mode_lsb && voice());
+    puts("The main VFO's keys, voice between the calls, data only in them OK");
     key(LV_KEY_ESC);
     assert(closed);
     destruct_cb();
+    assert(freq == 7045000 && mode == radio_mode_lsb && voice());   /* the radio is left where it is */
     puts("Spoken call, full list, close while sending, settings kept OK");
 }

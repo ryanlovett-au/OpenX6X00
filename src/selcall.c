@@ -24,7 +24,8 @@
 #define DX(j) (PHASING + 2 * (j))
 
 /* What comes after the IDs: nothing in a call, else */
-#define TELEPHONE 102   /* a count of digits and eight pairs of them, or Codan's ROUTINE and a text */
+#define TELEPHONE 102   /* a count of digits and eight pairs of them, or Codan's ROUTINE and a text. With 4 digit IDs
+                         * the count comes after one more ROUTINE */
 #define HANGUP_1 104
 #define HANGUP_2 105
 #define PAIRS (SELCALL_PHONE_MAX / 2)
@@ -121,9 +122,12 @@ static int encode_more(const selcall_t *call, const uint8_t *head, int ids, uint
         case SELCALL_TELCALL:
             if (!len || len > SELCALL_PHONE_MAX || strspn(call->text, "0123456789") != len) return -1;
             memset(out, 0, 3 + PAIRS);
-            out[0] = TELEPHONE;
+            out[0] = ids == 2 ? ROUTINE : TELEPHONE;
             out[1] = (uint8_t)len;
             for (size_t i = 0; i < len; i++) out[2 + i / 2] += (uint8_t)((call->text[i] - '0') * (i % 2 ? 1 : 10));
+            /* With 4 digit IDs as many pairs as it takes and no check, as a radio on the air has it (tools/selcall).
+             * Its number had 10 digits: where the last of an odd count goes is the UN's way */
+            if (ids == 2) return 2 + (int)(len + 1) / 2;
             out[2 + PAIRS] = (uint8_t)phone_check(out + 1);
             return 3 + PAIRS;
         case SELCALL_MESSAGE:
@@ -209,6 +213,7 @@ size_t selcall_tx_fill(int16_t *audio, size_t n, void *ctx) {
 
 #define TUNING_HZ 35    /* between two tunings: -70 to 70 Hz */
 #define MIN_PHASING 3   /* phasing symbols that must be right, of 12 */
+#define ODD_PHASING 10  /* and for a kind never seen before, which has little else to know it by */
 
 /* A call is read backwards from its last bit, so a step needs no state: it is
  * the end of a call or it is not. b: how many bits ago */
@@ -263,22 +268,27 @@ static bool read_call(const selcall_rx_t *rx, int tuning, int n, selcall_t *call
         countdown += p % 2;     /* 125s alone don't say where in the phasing they are */
     }
     if (right < MIN_PHASING || !countdown) return false;
-    if (character(rx, tuning, count, n + 1) != ROUTINE) return false;
+    int specifier = character(rx, tuning, count, 0), category = character(rx, tuning, count, n + 1);
+    /* In an ID there are no symbols from 100 on: one in the category's place says how long the IDs are */
+    if (specifier < ROUTINE || category < ROUTINE) return false;
+    bool odd = category != ROUTINE;
     memset(call, 0, sizeof(*call));
 
-    switch (character(rx, tuning, count, 0)) {
+    switch (specifier) {
         case FMT_CALL_4:
         case FMT_CALL_6:   call->kind = SELCALL_CALL; break;
         case FMT_BEACON_4:
         case FMT_BEACON_6: call->kind = SELCALL_BEACON; break;
-        default:           return false;
+        default:           odd = true;
     }
     if (!read_id(rx, tuning, count, 1, n, call->to) || !read_id(rx, tuning, count, n + 2, n, call->from)) return false;
 
     /* The first of what a telcall, a message and the like carry is here, where a call ends */
     int end = character(rx, tuning, count, 2 * n + 2);
-    if (end < ROUTINE) return false;
-    if (end != END) call->kind = SELCALL_OTHER;
+    if (end < 0) return false;
+    odd |= end < ROUTINE;
+    if (odd && right < ODD_PHASING) return false;
+    if (odd || end != END) call->kind = SELCALL_OTHER;
 
     /* A clean signal has all its bits about equally strong */
     float mean = 0, spread = 0;
@@ -369,10 +379,25 @@ static void put_digit(char *text, int i, int pair) {
 
 static void read_more(selcall_t *call, int chars) {
     uint8_t first = raw_char(call, chars), second = raw_char(call, chars + 1);
+    uint8_t specifier = raw_char(call, 0), category = raw_char(call, chars / 2);
 
+    /* Of a specifier or category not known what follows is not known either. One lost is no other one */
+    if (specifier != FMT_CALL_4 && specifier != FMT_CALL_6 && specifier != FMT_BEACON_4 && specifier != FMT_BEACON_6 &&
+        specifier != BAD) return;
+    if (category != ROUTINE && category != BAD) return;
     if (first == HANGUP_1 && second == HANGUP_2) {
         call->kind     = SELCALL_HANGUP;
         call->check_ok = true;
+    } else if (first == ROUTINE && second >= 1 && second <= SELCALL_PHONE_MAX && chars == 6) {
+        int  pairs = (second + 1) / 2;
+        bool whole = raw_char(call, chars + 2 + pairs) == END;
+        for (int i = 0; i < second; i++) {
+            int pair = raw_char(call, chars + 2 + i / 2);
+            put_digit(call->text, i, pair);
+            if (pair > 99) whole = false;
+        }
+        call->kind     = SELCALL_TELCALL;
+        call->check_ok = whole;     /* it has no check: the digits are all there, and the end where the count has it */
     } else if (first == TELEPHONE && second >= 1 && second <= SELCALL_PHONE_MAX) {
         uint8_t data[1 + PAIRS];
         for (int i = 0; i <= PAIRS; i++) data[i] = raw_char(call, chars + 1 + i);
@@ -406,12 +431,13 @@ static void follow(selcall_rx_t *rx, selcall_heard_fn heard, void *ctx) {
     rx->lost = v == BAD ? rx->lost + 1 : 0;
 
     /* The end: 117 in three places for a first copy and in the last for a second. The phone number's check can be 117 as
-     * well, and then the end seems to be there a character early: one more has to come. */
-    int  n = c->raw_n;
+     * well, and then the end seems to be there a character early: one more has to come. Only there: a telcall of another
+     * length than ours ends where it does */
+    int  n = c->raw_n, whole = 2 * (rx->chars + 3 + PAIRS) + COPY + 1;
     bool end = n >= 6 && (c->raw[n - 1] == END) + (c->raw[n - 2] == END) + (c->raw[n - 4] == END) + (c->raw[n - 6] == END) >= 3 &&
                c->raw[n - 1] == END && c->raw[n - 2] == END;
     if (end && raw_char(c, rx->chars) == TELEPHONE && raw_char(c, rx->chars + 1) <= SELCALL_PHONE_MAX &&
-        n < 2 * (rx->chars + 3 + PAIRS) + COPY + 1) end = false;
+        n >= whole - 2 && n < whole) end = false;
     if (!end && rx->lost < LOST_MAX && n < SELCALL_MAX_SYMBOLS - PHASING) return;
     if (!end) c->raw_n -= rx->lost;
     rx->following = false;

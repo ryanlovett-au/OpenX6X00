@@ -11,9 +11,10 @@
 // 4 digits: http://hflink.com/selcall/selcall_4_digit_ccir_493_4_hflink_a.jpg
 // 6 digits: http://hflink.com/selcall/UN_OPEN_6_DIGIT_SELCALL_TYPE_CCIR_493_4.pdf
 //
-// Telcall and hangup are the UN sheet's. With 4 digits they are that sheet's
-// with shorter IDs, which no published source confirms. Messages are Codan's,
-// as worked out by xssfox (https://github.com/xssfox/freeselcall).
+// Telcall and hangup are the UN sheet's with 6 digits. With 4 digits they are
+// as read from a recording of a radio on the air (tools/selcall): no published
+// source has them. Messages are Codan's, as worked out by xssfox
+// (https://github.com/xssfox/freeselcall).
 #pragma once
 
 #include <stdbool.h>
@@ -24,7 +25,6 @@
 #define SELCALL_RX_RATE 11025
 #define SELCALL_TONE_0 1700
 #define SELCALL_TONE_1 1870
-#define SELCALL_TONE_HZ ((SELCALL_TONE_0 + SELCALL_TONE_1) / 2)
 
 #define SELCALL_ID_LEN 7        /* 6 digits and the end */
 #define SELCALL_PHONE_MAX 16
@@ -48,7 +48,7 @@ typedef struct {
     /* Received only */
     float          quality;     /* 0 to 1 */
     int            off_hz;      /* about how far the tones are above where they belong */
-    bool           check_ok;    /* the check symbols of a telcall or message are right */
+    bool           check_ok;    /* the check symbols of a telcall or message are right, a 4 digit telcall is whole */
     uint8_t        raw[SELCALL_MAX_SYMBOLS];    /* as sent, from the first after the phasing; 255 received wrong. Not */
     int            raw_n;                       /* of a call or beacon call */
 } selcall_t;

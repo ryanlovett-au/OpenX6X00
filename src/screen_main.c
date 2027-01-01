@@ -810,10 +810,6 @@ static void start_app(press_action_t app_action, int32_t rtty_freq, int32_t rtty
             dialog_app_memory("Hell");
             radio_set_digi_cap(true);
             break;
-        case ACTION_APP_SELCALL:
-            dialog_app_memory("Selcall");
-            radio_set_digi_cap(true);
-            break;
         case ACTION_APP_RTTY:
         case ACTION_APP_DV:
         case ACTION_APP_ALLSTAR:

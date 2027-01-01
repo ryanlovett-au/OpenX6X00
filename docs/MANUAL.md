@@ -19,7 +19,7 @@ Settings. Button and option names are written as the radio shows them.
 - [Main screen](#main-screen): [web SDRs](#web-sdrs), [band keys](#band-keys), [receiving outside the ham bands](#receiving-outside-the-ham-bands), [WR12 receiver](#wr12-receiver-x6200), [low battery](#low-battery), [battery time](#battery-time), [status bar](#status-bar), [S-meter](#s-meter), [FM on the X6100](#fm-on-the-x6100), [waterfall](#waterfall), [band plan](#band-plan), [screen recording](#screen-recording), [Walkie Talkie](#walkie-talkie-mode)
 - [Settings](#settings): [General](#general-tab), [Display](#display-tab) ([screensaver](#screensaver), [panel stripes fix](#panel-stripes-fix)), [Audio](#audio-tab), [Wireless](#wireless-tab), [Bluetooth](#bluetooth-tab), [Keys](#keys-tab), [Cluster](#cluster-tab), [TX Cal](#tx-cal-tab), [Info](#info-tab), [Walkie](#walkie-tab), [Voice](#voice-tab)
 - [Transmitting](#transmitting): [amateur bands only](#amateur-bands-only), [no TX without data from the base](#no-tx-without-data-from-the-base), [TX shift](#tx-shift), [QO-100](#qo-100), [transverter TX power limit](#transverter-tx-power-limit), [SWR scan and the tuner](#swr-scan-and-the-tuner), [TUNE for an external tuner](#tune-for-an-external-tuner), [digital-mode TX level](#digital-mode-tx-level), [recording voice messages](#recording-voice-messages), [ALC in CW](#alc-in-cw), [PA bias](#pa-bias-x6200), [register 32](#register-32-x6200)
-- [Digital modes](#digital-modes): [opening a mode](#opening-a-mode), [FT8 and FT4](#ft8-and-ft4), [JS8](#js8) ([GhostNet](#ghostnet)), [WSPR](#wspr) ([band hopping](#band-hopping)), [SSTV, WeFax and NavTex](#sstv-wefax-and-navtex), [RADE (FreeDV)](#rade-freedv), [PSK31, PSK63 and Olivia](#psk31-psk63-and-olivia), [Feld Hell](#feld-hell), [JTTY](#jtty), [ALE](#ale), [frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty), [text log of the keyboard modes](#text-log-of-the-keyboard-modes), [RTTY](#rtty), [WeFax TX](#wefax-tx)
+- [Digital modes](#digital-modes): [opening a mode](#opening-a-mode), [FT8 and FT4](#ft8-and-ft4), [JS8](#js8) ([GhostNet](#ghostnet)), [WSPR](#wspr) ([band hopping](#band-hopping)), [SSTV, WeFax and NavTex](#sstv-wefax-and-navtex), [RADE (FreeDV)](#rade-freedv), [PSK31, PSK63 and Olivia](#psk31-psk63-and-olivia), [Feld Hell](#feld-hell), [JTTY](#jtty), [ALE](#ale), [Selcall](#selcall), [frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty), [text log of the keyboard modes](#text-log-of-the-keyboard-modes), [RTTY](#rtty), [WeFax TX](#wefax-tx)
 - [CW](#cw): [CW decoder](#cw-decoder), [CW from the keyboard](#cw-from-the-keyboard), [CW Keyboard](#cw-keyboard), [CW Console](#cw-console), [USB paddle](#usb-paddle), [SmartCW](#smartcw), [CW messages](#cw-messages) ([beacon](#cw-beacon), [QRSS](#qrss), [Opera](#opera)), [CW Trainer](#cw-trainer)
 - [Apps](#apps): [Mic Shy](#mic-shy), [DX Cluster](#dx-cluster), [xOTA Hunter](#xota-hunter), [Field Ops (SOTA / POTA)](#field-ops-sota--pota), [Bands](#bands), [Propagation](#propagation), [GPS / Clock](#gps--clock), [Channels](#channels), [SWL list](#swl-list), [Scanner](#scanner), [HF Air Band](#hf-air-band), [HFDL](#hfdl), [CB](#cb), [Flights](#flights), [Internet radio](#internet-radio), [Zello](#zello), [SVXConnect](#svxconnect), [AllStarLink](#allstarlink), [EchoLink](#echolink), [D-Star/Fusion](#d-starfusion), [DMR](#dmr), [Weather](#weather)
 - [Bluetooth](#bluetooth): [headphones](#bluetooth-headphones), [CAT](#bluetooth-cat), [TCI over Bluetooth](#tci-over-bluetooth), [a PC on Bluetooth](#a-pc-on-bluetooth)
@@ -4487,7 +4487,7 @@ it, and the X6100 is not changed.
 
 **APP > Modes** (page 1) lists the radio's HF modes. Choose RTTY, JTTY,
 PSK31, PSK63, Feld Hell, FT8, FT4, FT2, WSPR, Olivia, JS8, SSTV, WeFax,
-NavTex, RADE or ALE. Olivia's Mode button also offers Contestia. Turn the
+NavTex, RADE, ALE or Selcall. Olivia's Mode button also offers Contestia. Turn the
 MFK to choose and press to open. The menu marks the last mode used.
 Press Modes again to leave the menu.
 
@@ -5834,6 +5834,40 @@ you leave ALE and when you switch the radio off.
   it). Their tuner is the time it may need to tune before it answers.
 
 Split and XIT have to be off. The digital power cap holds for your voice in a link too.
+
+### Selcall
+
+HF selcall (CCIR 493-4) rings one station by its number, as Codan, Barrett and
+other HF land mobile radios do. It sends and receives calls and beacon calls
+with 4 and 6 digit IDs. It has been tried on a PC only, not on the air yet, so
+reports are welcome.
+
+Open **APP > Modes > Selcall** and tune to the channel in USB. The app uses
+USB-D. Your USB-D receive filter has to pass 1600 to 2000 Hz.
+
+- **My ID** takes your own number, 4 or 6 digits. Type one of each to have
+  both: a 4 digit station is called from your 4 digit ID, a 6 digit station
+  from your 6 digit ID.
+- **Call** asks for a number and rings that station.
+- **Beacon** asks for a number too. That station's radio answers with tones if
+  it hears you (a channel test). Listen for them after the transmission.
+- **Stop** ends a transmission, or the ring of a call that came in.
+- **Preamble** is how long the tones go on before the call: 2 s for a station
+  that stays on the channel, 6 or 20 s for one that scans several.
+
+The list has every call heard, also those for others, and the ones you sent.
+Turn the MFK to choose one and press it to call that station. **Other** is a
+kind of call this app does not read yet, such as a telcall or a message.
+
+A call to your ID rings and shows who calls. So does a call to your group: your
+ID with its last one, two or three digits 0 (1230, 1200 and 1000 for 1234). The
+PTT ends the ring. With the voice on, the caller is spoken instead.
+
+The radio never answers by itself: a beacon call for you is shown, but no tones
+go back. It hears calls only while this window is open.
+
+6 digit calls follow the United Nations' open format. Codan also has one of its
+own, which this app does not use. The settings are kept in `/mnt/selcall.conf`.
 
 ### Frequencies of PSK, Olivia and JTTY
 

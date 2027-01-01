@@ -43,6 +43,7 @@ static const char *const factory_reset_files[] = {
     "ft8_udp.conf",         /* FT8 UDP to a logger */
     "psk.conf",             /* PSK squelch */
     "ale.conf",             /* 2G ALE: address, nets, times */
+    "selcall.conf",         /* HF selcall: my IDs, preamble, the last ID called */
     "tci.conf",             /* TCI server */
     "wfview.conf", "wfview.conf.tmp", /* wfview switch and credentials */
     "tci_allowed.conf",     /* the TCI clients allowed to transmit: each asks again (#257) */

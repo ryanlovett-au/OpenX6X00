@@ -92,6 +92,7 @@ typedef enum {
     ACTION_APP_HELL,    /* 134: plain Feld Hell */
     ACTION_APP_ALE,     /* 135: 2G ALE (dialog_ale.c) */
     ACTION_APP_MIC_SHY, /* 136: voice practice */
+    ACTION_APP_SELCALL, /* 137: HF selcall (dialog_selcall.c) */
 
     /* The CX8ANM edition's numbers (condoruy's fork), so a key given one of its apps there opens it here as well */
     ACTION_APP_METEO = 200,   /* Weather (dialog_meteo.c) */

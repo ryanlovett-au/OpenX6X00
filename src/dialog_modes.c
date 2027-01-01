@@ -69,6 +69,7 @@ static const struct {
     {"NavTex", "", ACTION_APP_NAVTEX, -1, "navtex"},
     {"RADE", "FreeDV", ACTION_APP_FREEDV, -1, "text"},
     {"ALE", "HFLink", ACTION_APP_ALE, -1, "scan"},
+    {"Selcall", "4/6 digit", ACTION_APP_SELCALL, -1, "scan"},
 };
 
 #define MODES_N ((int)(sizeof(modes) / sizeof(modes[0])))

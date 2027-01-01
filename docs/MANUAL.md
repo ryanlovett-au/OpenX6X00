@@ -5842,8 +5842,10 @@ other HF land mobile radios do. It sends and receives calls and beacon calls
 with 4 and 6 digit IDs. It has been tried on a PC only, not on the air yet, so
 reports are welcome.
 
-Open **APP > Modes > Selcall** and tune to the channel in USB. The app uses
-USB-D. Your USB-D receive filter has to pass 1600 to 2000 Hz.
+Open **APP > Modes > Selcall** and tune to the channel. Set **Sideband** to the
+one the channel uses, as both stations need the same: most networks are in USB,
+amateurs on 40 m mostly in LSB. The app uses USB-D or LSB-D. Your receive filter
+there has to pass 1600 to 2000 Hz.
 
 - **My ID** takes your own number, 4 or 6 digits. Type one of each to have
   both: a 4 digit station is called from your 4 digit ID, a 6 digit station
@@ -5851,7 +5853,7 @@ USB-D. Your USB-D receive filter has to pass 1600 to 2000 Hz.
 - **Call** asks for a number and rings that station.
 - **Beacon** asks for a number too. That station's radio answers with tones if
   it hears you (a channel test). Listen for them after the transmission.
-- **Stop** ends a transmission, or the ring of a call that came in.
+- While the radio sends or rings, **Call** is **Stop** and ends it.
 - **Preamble** is how long the tones go on before the call: 2 s for a station
   that stays on the channel, 6 or 20 s for one that scans several.
 

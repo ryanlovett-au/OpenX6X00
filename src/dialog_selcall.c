@@ -402,9 +402,15 @@ static void ask_to(selcall_kind_t kind, const char *to) {
 
 /* ---- The buttons ---- */
 
+/* One button: what goes on is what there is to stop */
+static const char *call_label(void) {
+    return work == IDLE ? "Call" : "Stop";
+}
+
 static void call_press(button_data_t *b) {
     (void)b;
-    ask_to(SELCALL_CALL, last_to);
+    if (work == IDLE) ask_to(SELCALL_CALL, last_to);
+    else atomic_store(&stop, true);
 }
 
 static void beacon_press(button_data_t *b) {
@@ -412,9 +418,21 @@ static void beacon_press(button_data_t *b) {
     ask_to(SELCALL_BEACON, last_to);
 }
 
-static void stop_press(button_data_t *b) {
-    (void)b;
-    if (work != IDLE) atomic_store(&stop, true);
+/* The tones are the same in both, the other way up on the air: both stations need the same one */
+static bool lsb(void) {
+    int32_t mode = cparam_i_get(cfg_cur_mode);
+    return mode == radio_mode_lsb || mode == radio_mode_lsb_dig;
+}
+
+static const char *side_label(void) {
+    return lsb() ? "Sideband:\nLSB" : "Sideband:\nUSB";
+}
+
+static void side_press(button_data_t *b) {
+    if (work == SENDING) return;
+    cparam_i_set(cfg_cur_mode, lsb() ? radio_mode_usb_dig : radio_mode_lsb_dig);
+    if (work == IDLE) listen_again();
+    buttons_refresh(b);
 }
 
 static void id_press(button_data_t *b) {
@@ -437,18 +455,18 @@ static void preamble_press(button_data_t *b) {
     buttons_refresh(b);
 }
 
-static button_data_t call_btn = {.type = BTN_TEXT, .label = "Call", .press = call_press};
+static button_data_t call_btn = {.type = BTN_TEXT_FN, .label_fn = call_label, .press = call_press};
 static button_data_t beacon_btn = {.type = BTN_TEXT, .label = "Beacon", .press = beacon_press};
-static button_data_t stop_btn = {.type = BTN_TEXT, .label = "Stop", .press = stop_press};
+static button_data_t side_btn = {.type = BTN_TEXT_FN, .label_fn = side_label, .press = side_press};
 static button_data_t id_btn = {.type = BTN_TEXT, .label = "My ID", .press = id_press};
 static button_data_t preamble_btn = {.type = BTN_TEXT_FN, .label_fn = preamble_label, .press = preamble_press};
-static buttons_page_t page = {{&call_btn, &beacon_btn, &stop_btn, &id_btn, &preamble_btn}};
+static buttons_page_t page = {{&call_btn, &beacon_btn, &side_btn, &id_btn, &preamble_btn}};
 
 static void buttons_state(void) {
-    buttons_disabled(&call_btn, work == SENDING);
+    buttons_refresh(&call_btn);
     buttons_disabled(&beacon_btn, work == SENDING);
     buttons_disabled(&id_btn, work == SENDING);
-    buttons_disabled(&stop_btn, work == IDLE);
+    buttons_disabled(&side_btn, work == SENDING);
 }
 
 /* ---- The window ---- */
@@ -550,7 +568,7 @@ static void table_create(void) {
 }
 
 static void construct_cb(lv_obj_t *parent) {
-    cparam_i_set(cfg_cur_mode, radio_mode_usb_dig);
+    cparam_i_set(cfg_cur_mode, lsb() ? radio_mode_lsb_dig : radio_mode_usb_dig);
     main_screen_lock_mode(true);
     main_screen_lock_ab(true);
     main_screen_lock_band(true);

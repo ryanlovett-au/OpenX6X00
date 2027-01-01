@@ -67,7 +67,9 @@ void main_screen_lock_ab(bool on) { (void)on; }
 void main_screen_lock_band(bool on) { (void)on; }
 void dsp_set_waterfall_enabled(bool on) { (void)on; }
 void dsp_set_spectrum_enabled(bool on) { (void)on; }
-void cparam_i_set(ComputedParamInt *p, int32_t v) { (void)p; assert(v == radio_mode_usb_dig); }
+static int32_t mode = radio_mode_usb;
+void cparam_i_set(ComputedParamInt *p, int32_t v) { (void)p; mode = v; }
+int32_t cparam_i_get(const ComputedParamInt *p) { (void)p; return mode; }
 void backlight_notice(void) {}
 void dialog_destruct(void) { closed = true; }
 void buttons_load_page(buttons_page_t *p) { (void)p; }
@@ -223,6 +225,7 @@ int main(int argc, char **argv) {
     construct_cb(lv_scr_act());
     run(100);
     snapshot("1-first");
+    assert(mode == radio_mode_usb_dig && !strcmp(call_label(), "Call"));
     press(&call_btn);
     assert(!box_open && strstr(message, "My ID"));
     press(&id_btn);
@@ -251,10 +254,10 @@ int main(int argc, char **argv) {
     press(&call_btn);
     assert(type("1234"));
     run(3000);
-    assert(work == SENDING && call_btn.disabled && !stop_btn.disabled);
+    assert(work == SENDING && !strcmp(call_label(), "Stop") && beacon_btn.disabled && side_btn.disabled);
     hear(SELCALL_CALL, "5022", "7777");     /* our own transmission is not listened to */
     snapshot("2-sending");
-    press(&stop_btn);
+    press(&call_btn);
     settle();
     atomic_store(&hold_tx, false);
     assert(rows_n == 2 && other_calls == 2 && strstr(message, "stopped"));
@@ -275,6 +278,7 @@ int main(int argc, char **argv) {
     settle();
     assert(rings == 1 && ring_blocks < 100);
     ptt = false;
+    assert(!strcmp(call_label(), "Call"));
     puts("Calls for others, a beacon, a call for me: one ring, ended by the PTT OK");
 
     hear(SELCALL_CALL, "502200", "123456");
@@ -288,6 +292,19 @@ int main(int argc, char **argv) {
     settle();
     assert(other_calls == 3 && !strcmp(other_heard.to, "0601") && rows_n == 9);
     puts("Group call, and calling back while it rings OK");
+
+    press(&side_btn);
+    assert(mode == radio_mode_lsb_dig && !strcmp(side_label(), "Sideband:\nLSB"));
+    hear(SELCALL_CALL, "5022", "7045");
+    assert(rows_n == 10 && work == RINGING);
+    press(&call_btn);       /* Stop: the ring */
+    settle();
+    press(&side_btn);
+    assert(mode == radio_mode_usb_dig);
+    mode = radio_mode_cw;
+    press(&side_btn);
+    assert(mode == radio_mode_lsb_dig);
+    puts("LSB and USB, Stop for the ring OK");
 
     speaks = true;
     hear(SELCALL_CALL, "5022", "0601");
@@ -316,7 +333,9 @@ int main(int argc, char **argv) {
     assert(work == IDLE && !keyed && !locked);
     lv_obj_del(dialog.obj);
     atomic_store(&hold_tx, false);
+    mode = radio_mode_lsb;
     construct_cb(lv_scr_act());
+    assert(mode == radio_mode_lsb_dig);     /* opened on an LSB channel */
     assert(!strcmp(id_4, "5022") && !strcmp(id_6, "502212") && !strcmp(last_to, "1234") && preamble_s == 20);
     key(LV_KEY_ESC);
     assert(closed);
